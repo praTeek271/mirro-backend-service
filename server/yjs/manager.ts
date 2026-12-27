@@ -32,6 +32,7 @@ import {
   INSTANT_DISCONNECT_GRACE_MS,
   INSTANT_REST_IDLE_MS,
   VALID_OBJECT_TYPES,
+  normalizeBoardObjectInput,
   rawDataToUint8Array,
   sanitizeObjectFieldValue,
   toFiniteNumber,
@@ -494,28 +495,29 @@ export class YjsRoomManager {
   }
 
   createObject(room: BoardRoom, input: Record<string, unknown>, actorId: string): BoardObject {
-    const id = typeof input.id === 'string' && input.id.trim()
-      ? input.id.trim().slice(0, 128)
+    const normalizedInput = normalizeBoardObjectInput(input);
+    const id = typeof normalizedInput.id === 'string' && normalizedInput.id.trim()
+      ? normalizedInput.id.trim().slice(0, 128)
       : `obj_${crypto.randomUUID()}`;
-    const type: BoardObjectType = typeof input.type === 'string' && VALID_OBJECT_TYPES.has(input.type as BoardObjectType)
-      ? (input.type as BoardObjectType)
+    const type: BoardObjectType = typeof normalizedInput.type === 'string' && VALID_OBJECT_TYPES.has(normalizedInput.type as BoardObjectType)
+      ? (normalizedInput.type as BoardObjectType)
       : 'sticky';
 
     const now = Date.now();
     const sanitized: BoardObject = {
       id,
       type,
-      x: toFiniteNumber(input.x, 120),
-      y: toFiniteNumber(input.y, 120),
-      width: toFiniteNumber(input.width, type === 'connector' ? 0 : 200),
-      height: toFiniteNumber(input.height, type === 'connector' ? 0 : 120),
+      x: toFiniteNumber(normalizedInput.x, 120),
+      y: toFiniteNumber(normalizedInput.y, 120),
+      width: toFiniteNumber(normalizedInput.width, type === 'connector' ? 0 : 200),
+      height: toFiniteNumber(normalizedInput.height, type === 'connector' ? 0 : 120),
       createdBy: actorId,
       updatedBy: actorId,
       createdAt: now,
       updatedAt: now,
     };
 
-    for (const [key, value] of Object.entries(input)) {
+    for (const [key, value] of Object.entries(normalizedInput)) {
       if (!ALLOWED_OBJECT_KEYS.has(key) || ['id', 'type', 'x', 'y', 'width', 'height'].includes(key)) continue;
       if (value !== undefined) sanitized[key] = sanitizeObjectFieldValue(value);
     }
@@ -550,12 +552,13 @@ export class YjsRoomManager {
     patch: Record<string, unknown>,
     actorId: string,
   ): BoardObject | null {
+    const normalizedPatch = normalizeBoardObjectInput(patch);
     const map = room.getObjectsMap();
     const yObj = map.get(objectId);
     if (!yObj) return null;
 
     room.doc.transact(() => {
-      for (const [key, value] of Object.entries(patch)) {
+      for (const [key, value] of Object.entries(normalizedPatch)) {
         if (!ALLOWED_OBJECT_KEYS.has(key) || ['id', 'createdAt', 'createdBy'].includes(key)) continue;
         if (key === 'type') {
           if (typeof value === 'string' && VALID_OBJECT_TYPES.has(value as BoardObjectType)) yObj.set('type', value);

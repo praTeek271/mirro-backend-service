@@ -73,6 +73,21 @@ export interface LocalSnapshot {
   data: Uint8Array;
 }
 
+export type ApiBoardObject = BoardObject & { w: number; h: number };
+
+export function normalizeBoardObjectInput(input: Record<string, unknown>): Record<string, unknown> {
+  const normalized = { ...input };
+  if (normalized.width === undefined && normalized.w !== undefined) normalized.width = normalized.w;
+  if (normalized.height === undefined && normalized.h !== undefined) normalized.height = normalized.h;
+  delete normalized.w;
+  delete normalized.h;
+  return normalized;
+}
+
+export function serializeBoardObject(object: BoardObject): ApiBoardObject {
+  return { ...object, w: object.width, h: object.height };
+}
+
 export function yMapToBoardObject(fallbackId: string, yObj: Y.Map<unknown>): BoardObject {
   const obj: Record<string, unknown> = { id: fallbackId };
   yObj.forEach((value, key) => {

@@ -66,6 +66,47 @@ The server listens on `http://localhost:3000` by default. Useful checks:
 
 `npm run dev` starts the backend API and WebSocket server; it does not start a separate frontend development server.
 
+## Evaluator test logins
+
+There are no static test usernames or passwords. When evaluator hooks are enabled, each `POST /api/eval/session` call creates a fresh ephemeral board and four board-scoped bearer tokens. Enable the hook with `ENABLE_EVAL_HOOKS=true` in the deployment environment; it is disabled by default and returns `404` otherwise.
+
+The exact response fields are `board_id`, `owner_token`, `editor_token`, `commenter_token`, and `viewer_token`. Use the token matching the operation's role. Viewers can read objects; editors and owners can create and update them. Commenters are limited to comment capabilities. These sessions are memory-only and should be recreated after a server restart.
+
+Example session request:
+
+```sh
+curl -X POST http://localhost:3000/api/eval/session
+```
+
+The object evaluator endpoints use the same live Yjs room document as WebSocket canvas clients:
+
+| Method and path | Required role | Request/response |
+| --- | --- | --- |
+| `GET /api/boards/{board_id}/objects` | viewer | Returns `{"objects":[...]}`. Objects expose `id`, `type`, `x`, `y`, `w`, `h`, `text` when present, and existing canonical `width`/`height` fields. |
+| `POST /api/boards/{board_id}/objects` | editor | Accepts `type`, `x`, `y`, `w`, `h`, `text`; returns top-level `{"id":"..."}` and the backwards-compatible `object` payload. |
+| `PATCH /api/boards/{board_id}/objects/{id}` | editor | Applies supplied fields to the same Yjs object; accepts either `w`/`h` or `width`/`height`. |
+
+Send `Authorization: Bearer <token>` on each board request. For example, use the `editor_token` for create/update and the `viewer_token` for read-only access. The server broadcasts these HTTP-originated Yjs updates to connected WebSocket clients and persists updates/snapshots for durable boards.
+
+## Feature status
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Canvas client and board objects | Implemented | Shared board state is represented in Yjs; API object CRUD writes to the live room document. |
+| Realtime collaboration | Implemented | WebSocket sync and Awareness presence; role checks gate editing. |
+| Authentication and roles | Implemented | Bearer tokens and owner/editor/commenter/viewer board roles. |
+| Workspaces and durable metadata | Implemented | MongoDB required; offline mode is ephemeral. |
+| Yjs persistence | Implemented | Binary incremental updates and snapshots with compaction. |
+| Evaluator sessions | Implemented, opt-in | Set `ENABLE_EVAL_HOOKS=true`; sessions are ephemeral. |
+| AI facilitator | Optional | Gemini key required; job names are exactly `cluster`, `diagram`, and `summary`. |
+| Health diagnostics | Implemented | Aggregate `/api/health` and per-component `/api/health/{database,store,yjs,ai,process}`; `?detailed=true` adds diagnostics. |
+
+## AI usage log
+
+The application sends a request to the Gemini model configured by `GEMINI_MODEL` for each `cluster`, `diagram`, or `summary` job. Jobs transition through queued/running/completed or failed states and are queryable through the board AI job endpoints while retained by the running process. AI credentials are only read server-side and are never included in health responses.
+
+Current limitation: the service does not maintain a durable provider-usage ledger, token counts, or cost totals. Job state is in-memory, so this is an operational feature log, not billing-grade usage accounting. AI checks report whether credentials are configured; they do not call Gemini or verify quota. Do not put keys or sensitive board content in application logs.
+
 ## Build and deploy
 
 Use the npm lockfile for reproducible installs. In a deployment environment:
@@ -91,12 +132,15 @@ The build writes `dist-server/server.js`; `npm start` runs that bundle. Configur
 | `GEMINI_MODEL` | Gemini model identifier used by clustering, diagrams, and summaries. |
 | `ENABLE_EVAL_HOOKS` | Keep `false` unless the eval session endpoint is intentionally needed. |
 
+For an automated evaluation deployment, deliberately set `ENABLE_EVAL_HOOKS=true`; retain `false` for deployments that should not expose the test-session route.
+
 Do not commit `.env` or production credentials. `.env.example` is a placeholder template; replace its values in your local environment and configure production values in your hosting platform's secret manager. The health endpoint is suitable for a basic HTTP health check.
 
 ## Project checks
 
 ```sh
 npm run lint
+npm test
 npm run build
 ```
 

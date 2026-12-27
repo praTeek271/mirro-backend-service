@@ -37,6 +37,7 @@ import {
 import { MongoPersistence } from './server/persistence.ts';
 import { MirroStore, toPublicUser, toShareLinkSummary } from './server/store/index.ts';
 import { YjsRoomManager } from './server/yjs/index.ts';
+import { serializeBoardObject } from './server/yjs/helpers.ts';
 import { AIFacilitatorService, isAiEnabled } from './server/ai/aiFacilitator.ts';
 import { runComponentHealthCheck, runHealthChecks, isHealthComponentName } from './server/health.ts';
 import { getGeminiModel } from './server/ai/aiClient.ts';
@@ -828,7 +829,7 @@ app.get(
   requireBoardRole('viewer'),
   asyncHandler(async (req, res) => {
     const room = await roomManager.ensureRoomLoaded(req.board!.id);
-    res.json({ objects: roomManager.getObjects(room) });
+    res.json({ objects: roomManager.getObjects(room).map(serializeBoardObject) });
   }),
 );
 
@@ -839,7 +840,7 @@ app.post(
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const room = await roomManager.ensureRoomLoaded(req.board!.id);
     const obj = roomManager.createObject(room, body, req.user!.sub);
-    res.status(201).json({ object: obj });
+    res.status(201).json({ id: obj.id, object: serializeBoardObject(obj) });
   }),
 );
 
@@ -855,7 +856,7 @@ app.patch(
       res.status(404).json({ error: 'Not Found', message: 'Object not found.' });
       return;
     }
-    res.json({ object: updated });
+    res.json({ object: serializeBoardObject(updated) });
   }),
 );
 
