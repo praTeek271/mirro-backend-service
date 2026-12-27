@@ -35,8 +35,8 @@ import {
   resolveBoardRole,
 } from './server/permissions.ts';
 import { MongoPersistence } from './server/persistence.ts';
-import { MirroStore, toPublicUser, toShareLinkSummary } from './server/store.ts';
-import { YjsRoomManager } from './server/yjsManager.ts';
+import { MirroStore, toPublicUser, toShareLinkSummary } from './server/store/index.ts';
+import { YjsRoomManager } from './server/yjs/index.ts';
 import { AIFacilitatorService, isAiEnabled } from './server/ai/aiFacilitator.ts';
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
