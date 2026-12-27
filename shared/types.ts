@@ -335,9 +335,29 @@ export interface ServerConfigResponse {
   dbName: string;
 }
 
+export type HealthComponentName = 'database' | 'store' | 'yjs' | 'ai' | 'process';
+export type HealthStatus = 'ok' | 'degraded' | 'error';
+export type HealthCheckStatus = 'pass' | 'warn' | 'fail';
+
+export interface HealthCheckResult {
+  name: HealthComponentName | (string & {});
+  status: HealthCheckStatus;
+  latencyMs: number;
+  message?: string;
+  details?: Record<string, unknown>;
+}
+
 export interface HealthResponse {
-  status: 'ok';
+  status: HealthStatus;
   dbMode: DbMode;
   dbConnected: boolean;
   dbReason?: string | null;
+  timestamp?: string;
+  checks?: HealthCheckResult[];
+  failures?: string[];
+  warnings?: string[];
+}
+
+export interface ComponentHealthResponse extends HealthCheckResult {
+  timestamp: string;
 }

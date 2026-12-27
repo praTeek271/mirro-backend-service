@@ -38,6 +38,8 @@ import { MongoPersistence } from './server/persistence.ts';
 import { MirroStore, toPublicUser, toShareLinkSummary } from './server/store/index.ts';
 import { YjsRoomManager } from './server/yjs/index.ts';
 import { AIFacilitatorService, isAiEnabled } from './server/ai/aiFacilitator.ts';
+import { runComponentHealthCheck, runHealthChecks, isHealthComponentName } from './server/health.ts';
+import { getGeminiModel } from './server/ai/aiClient.ts';
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
 const WS_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
@@ -308,17 +310,47 @@ app.get('/api/config', (_req, res) => {
   res.json(payload);
 });
 
-app.get('/api/health', (_req, res) => {
-  const status = persistence.getStatus();
-  const payload: HealthResponse = {
-    status: 'ok',
-    dbMode: status.dbMode,
-    dbConnected: status.dbConnected,
+function buildHealthDependencies() {
+  return {
+    persistence,
+    store,
+    aiEnabled: isAiEnabled(),
+    aiModel: getGeminiModel(),
+    roomCount: roomManager.rooms.size,
   };
-  if (!status.dbConnected && status.dbReason) {
-    payload.dbReason = status.dbReason;
+}
+
+app.get('/api/health', async (_req, res) => {
+  const payload: HealthResponse = await runHealthChecks(buildHealthDependencies());
+  res.status(payload.status === 'error' ? 503 : 200).json(payload);
+});
+
+app.get('/api/health/:component', async (req, res) => {
+  const component = String(req.params.component).toLowerCase();
+  if (!isHealthComponentName(component)) {
+    res.status(404).json({
+      status: 'error',
+      timestamp: new Date().toISOString(),
+      message: 'Unknown health component.',
+      supportedComponents: ['database', 'store', 'yjs', 'ai', 'process'],
+      failures: [`component: '${component}' is not supported`],
+    });
+    return;
   }
-  res.json(payload);
+
+  const detailed = req.query.detailed === 'true' || req.query.detailed === '1';
+  const check = await runComponentHealthCheck(component, buildHealthDependencies());
+  const payload = detailed
+    ? { ...check, timestamp: new Date().toISOString() }
+    : {
+        name: check.name,
+        status: check.status,
+        latencyMs: check.latencyMs,
+        message: check.message,
+        timestamp: new Date().toISOString(),
+      };
+
+  res.status(check.status === 'fail' ? 503 : 200).json(payload);
 });
 
 // ============================================================================

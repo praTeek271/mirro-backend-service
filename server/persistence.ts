@@ -259,46 +259,76 @@ export class MongoPersistence {
       },
     ];
 
-    const results = await Promise.allSettled(tasks.map((t) => t.run()));
-    results.forEach((result, i) => {
-      if (result.status === 'rejected') {
-        console.warn(
-          `[persistence] Index warning (${tasks[i].name}):`,
-          sanitizeMongoError('index', result.reason),
-        );
-      }
-    });
+    await settlePersistenceTasks(tasks);
   }
 
   async purgeInstantWorkspaces(): Promise<void> {
     if (!this.isConnected()) return;
-    try {
-      const instantWorkspaces = await this.col<WorkspaceRecord>('workspaces')
-        .find({ isInstant: true })
-        .toArray();
-      const wsIds = instantWorkspaces.map((w) => w.id);
 
-      const instantBoards = await this.col<BoardRecord>('boards')
-        .find(wsIds.length > 0 ? { $or: [{ isInstant: true }, { workspaceId: { $in: wsIds } }] } : { isInstant: true })
-        .toArray();
-      const boardIds = instantBoards.map((b) => b.id);
+    const instantWorkspaces = await runPersistenceTask(
+      'purge.workspaces',
+      () => this.col<WorkspaceRecord>('workspaces').find({ isInstant: true }).toArray(),
+      [],
+    );
+    const wsIds = instantWorkspaces.map((workspace) => workspace.id);
 
-      if (boardIds.length > 0) {
-        await Promise.all([
-          this.col<MembershipRecord>('memberships').deleteMany({ boardId: { $in: boardIds } }),
-          this.col<ShareLinkRecord>('share_links').deleteMany({ boardId: { $in: boardIds } }),
-          this.col<BoardComment>('comments').deleteMany({ boardId: { $in: boardIds } }),
-          this.col<BoardUpdateDoc>('board_updates').deleteMany({ boardId: { $in: boardIds } }),
-          this.col<BoardSnapshotDoc>('board_snapshots').deleteMany({ boardId: { $in: boardIds } }),
-          this.col<BoardRecord>('boards').deleteMany({ id: { $in: boardIds } }),
-        ]);
-      }
-      if (wsIds.length > 0) {
-        await this.col<WorkspaceRecord>('workspaces').deleteMany({ id: { $in: wsIds } });
-      }
-    } catch (err) {
-      console.warn('[persistence] Failed to purge leftover instant workspaces:', sanitizeMongoError('purge', err));
-    }
+    const instantBoards = await runPersistenceTask(
+      'purge.boards',
+      () =>
+        this.col<BoardRecord>('boards')
+          .find(
+            wsIds.length > 0
+              ? { $or: [{ isInstant: true }, { workspaceId: { $in: wsIds } }] }
+              : { isInstant: true },
+          )
+          .toArray(),
+      [],
+    );
+    const boardIds = instantBoards.map((board) => board.id);
+
+    await settlePersistenceTasks([
+      ...(boardIds.length > 0
+        ? [
+            {
+              name: 'purge.memberships',
+              run: () =>
+                this.col<MembershipRecord>('memberships').deleteMany({ boardId: { $in: boardIds } }),
+            },
+            {
+              name: 'purge.share_links',
+              run: () =>
+                this.col<ShareLinkRecord>('share_links').deleteMany({ boardId: { $in: boardIds } }),
+            },
+            {
+              name: 'purge.comments',
+              run: () =>
+                this.col<BoardComment>('comments').deleteMany({ boardId: { $in: boardIds } }),
+            },
+            {
+              name: 'purge.board_updates',
+              run: () =>
+                this.col<BoardUpdateDoc>('board_updates').deleteMany({ boardId: { $in: boardIds } }),
+            },
+            {
+              name: 'purge.board_snapshots',
+              run: () =>
+                this.col<BoardSnapshotDoc>('board_snapshots').deleteMany({ boardId: { $in: boardIds } }),
+            },
+            {
+              name: 'purge.boards',
+              run: () =>
+                this.col<BoardRecord>('boards').deleteMany({ id: { $in: boardIds } }),
+            },
+          ]
+        : []),
+      ...(wsIds.length > 0
+        ? [{
+            name: 'purge.workspaces',
+            run: () =>
+              this.col<WorkspaceRecord>('workspaces').deleteMany({ id: { $in: wsIds } }),
+          }]
+        : []),
+    ]);
   }
 
   async loadAllMetadata(): Promise<{
@@ -324,17 +354,47 @@ export class MongoPersistence {
 
     const [users, workspaces, boards, memberships, shareLinks, comments, notifications] =
       await Promise.all([
-        this.col<UserRecord>('users').find({}, { projection: { _id: 0 } }).toArray(),
-        this.col<WorkspaceRecord>('workspaces')
-          .find({ isInstant: { $ne: true } }, { projection: { _id: 0 } })
-          .toArray(),
-        this.col<BoardRecord>('boards')
-          .find({ isInstant: { $ne: true } }, { projection: { _id: 0 } })
-          .toArray(),
-        this.col<MembershipRecord>('memberships').find({}, { projection: { _id: 0 } }).toArray(),
-        this.col<ShareLinkRecord>('share_links').find({}, { projection: { _id: 0 } }).toArray(),
-        this.col<BoardComment>('comments').find({}, { projection: { _id: 0 } }).toArray(),
-        this.col<AppNotification>('notifications').find({}, { projection: { _id: 0 } }).toArray(),
+        runPersistenceTask(
+          'load.users',
+          () => this.col<UserRecord>('users').find({}, { projection: { _id: 0 } }).toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.workspaces',
+          () =>
+            this.col<WorkspaceRecord>('workspaces')
+              .find({ isInstant: { $ne: true } }, { projection: { _id: 0 } })
+              .toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.boards',
+          () =>
+            this.col<BoardRecord>('boards')
+              .find({ isInstant: { $ne: true } }, { projection: { _id: 0 } })
+              .toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.memberships',
+          () => this.col<MembershipRecord>('memberships').find({}, { projection: { _id: 0 } }).toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.share_links',
+          () => this.col<ShareLinkRecord>('share_links').find({}, { projection: { _id: 0 } }).toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.comments',
+          () => this.col<BoardComment>('comments').find({}, { projection: { _id: 0 } }).toArray(),
+          [],
+        ),
+        runPersistenceTask(
+          'load.notifications',
+          () => this.col<AppNotification>('notifications').find({}, { projection: { _id: 0 } }).toArray(),
+          [],
+        ),
       ]);
 
     return { users, workspaces, boards, memberships, shareLinks, comments, notifications };
@@ -493,18 +553,63 @@ export class MongoPersistence {
 
   async saveSnapshot(snapshot: HistorySnapshot, blob: Uint8Array): Promise<void> {
     if (!this.isConnected()) return;
+
     await this.col<BoardSnapshotDoc>('board_snapshots').insertOne({
       ...snapshot,
       snapshotBlob: new Binary(Buffer.from(blob)),
     });
-    // Cleanly remove older updates already captured in this snapshot
+
     if (snapshot.lastCompactedSeq > 0) {
-      await this.col<BoardUpdateDoc>('board_updates').deleteMany({
-        boardId: snapshot.boardId,
-        seq: { $lte: snapshot.lastCompactedSeq },
-      });
+      await settlePersistenceTasks([
+        {
+          name: 'snapshot.cleanup_updates',
+          run: () =>
+            this.col<BoardUpdateDoc>('board_updates').deleteMany({
+              boardId: snapshot.boardId,
+              seq: { $lte: snapshot.lastCompactedSeq },
+            }),
+        },
+      ]);
     }
   }
+
+  async ping(): Promise<boolean> {
+    if (!this.isConnected() || !this.db) return false;
+    try {
+      await this.db.command({ ping: 1 });
+      return true;
+    } catch (err) {
+      console.warn('[persistence] Health ping failed:', sanitizeMongoError('health.ping', err));
+      return false;
+    }
+  }
+}
+
+async function runPersistenceTask<T>(
+  stage: string,
+  task: () => Promise<T>,
+  fallback: T,
+): Promise<T> {
+  try {
+    return await task();
+  } catch (err) {
+    console.warn(`[persistence] Task '${stage}' failed:`, sanitizeMongoError(stage, err));
+    return fallback;
+  }
+}
+
+async function settlePersistenceTasks(
+  tasks: Array<{ name: string; run: () => Promise<unknown> }>,
+): Promise<void> {
+  const results = await Promise.allSettled(tasks.map((task) => task.run()));
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      console.warn(
+        `[persistence] Task '${tasks[index].name}' failed:`,
+        sanitizeMongoError(tasks[index].name, result.reason),
+      );
+    }
+  });
 }
 
 function binaryToUint8Array(bin: Binary | Buffer | Uint8Array): Uint8Array {
