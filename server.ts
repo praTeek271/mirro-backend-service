@@ -1370,14 +1370,15 @@ async function bootstrap(): Promise<void> {
     console.log(`[server] Running in offline ephemeral mode: ${dbStatus.dbReason}`);
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(
-      `[server] Mirro standalone backend listening on :${PORT} (dbMode=${dbStatus.dbMode}, aiEnabled=${isAiEnabled()}, evalHooks=${isEvalHooksEnabled()})`,
-    );
-  });
+  if (process.env.VERCEL !== '1') {
+    httpServer.listen(PORT, '0.0.0.0', () => {
+      console.log(
+        `[server] Mirro standalone backend listening on :${PORT} (dbMode=${dbStatus.dbMode}, aiEnabled=${isAiEnabled()}, evalHooks=${isEvalHooksEnabled()})`,
+      );
+    });
+  }
 }
 
-bootstrap().catch((err) => {
-  console.error('[server] Fatal bootstrap error:', err);
-  process.exit(1);
-});
+await bootstrap();
+
+export default httpServer;
