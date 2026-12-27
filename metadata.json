@@ -1,0 +1,6 @@
+{
+  "name": "Mirro Backend Service",
+  "description": "Standalone headless REST API and Yjs CRDT WebSocket backend for Mirro collaborative whiteboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
