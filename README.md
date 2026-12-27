@@ -88,6 +88,7 @@ The build writes `dist-server/server.js`; `npm start` runs that bundle. Configur
 | `MONGODB_URI` | MongoDB connection URI; required for durable account, workspace, board, and Yjs history data. |
 | `MONGODB_DB_NAME` | Optional database name override; defaults to `mirro`. |
 | `GEMINI_API_KEY` | Optional server-side key that enables AI facilitator jobs. |
+| `GEMINI_MODEL` | Gemini model identifier used by clustering, diagrams, and summaries. |
 | `ENABLE_EVAL_HOOKS` | Keep `false` unless the eval session endpoint is intentionally needed. |
 
 Do not commit `.env` or production credentials. `.env.example` is a placeholder template; replace its values in your local environment and configure production values in your hosting platform's secret manager. The health endpoint is suitable for a basic HTTP health check.

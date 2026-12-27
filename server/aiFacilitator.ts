@@ -10,21 +10,17 @@ import type {
   TokenPayload,
 } from '../shared/types.ts';
 import type { BoardRoom, YjsRoomManager } from './yjsManager.ts';
+import { AI_PROMPTS } from './aiPrompts.ts';
+import { createGeminiClient, getGeminiModel, isAiEnabled } from './aiClient.ts';
+import { CLUSTER_RESPONSE_FORMAT, DIAGRAM_RESPONSE_FORMAT } from './aiSchemas.ts';
+import {
+  normalizeClusters,
+  normalizeDiagram,
+  parseJsonOutput,
+  parseOutputText,
+} from './aiResponseParser.ts';
 
-const GEMINI_MODEL = 'gemini-helium';
-
-function createGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
-export function isAiEnabled(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY?.trim());
-}
+export { isAiEnabled };
 
 export class AIFacilitatorService {
   private readonly jobs = new Map<string, AIJob>();
@@ -157,55 +153,25 @@ export class AIFacilitatorService {
     }));
 
     const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction:
-        'Group the provided whiteboard notes into 2 to 5 concise thematic clusters. Assign every note ID to exactly one cluster.',
-      input: `Cluster these whiteboard notes:\n${JSON.stringify(brief)}`,
+      model: getGeminiModel(),
+      system_instruction: AI_PROMPTS.cluster.system,
+      input: AI_PROMPTS.cluster.input(JSON.stringify(brief)),
       store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            clusters: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  title: { type: 'string' },
-                  objectIds: {
-                    type: 'array',
-                    items: { type: 'string' },
-                  },
-                },
-                required: ['title', 'objectIds'],
-              },
-            },
-          },
-          required: ['clusters'],
-        },
-      },
+      response_format: CLUSTER_RESPONSE_FORMAT,
     });
 
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      this.failJob(room, job, 'Gemini returned an empty clustering response.');
+    let raw: string;
+    let parsed: { clusters?: Array<{ title?: unknown; objectIds?: unknown }> };
+    try {
+      raw = parseOutputText(interaction.output_text, 'clustering');
+      parsed = parseJsonOutput(raw, 'clustering');
+    } catch (err) {
+      this.failJob(room, job, err instanceof Error ? err.message : 'Invalid clustering response');
       return;
     }
 
-    const parsed = JSON.parse(raw) as {
-      clusters?: Array<{ title: string; objectIds: string[] }>;
-    };
-    const validIds = new Set(candidates.map((c) => c.id));
-    const clusters = (parsed.clusters ?? [])
-      .map((c) => ({
-        title: String(c.title || 'Cluster').slice(0, 80),
-        objectIds: (Array.isArray(c.objectIds) ? c.objectIds : []).filter((id) =>
-          validIds.has(id),
-        ),
-      }))
-      .filter((c) => c.objectIds.length > 0);
+    const validIds = new Set(candidates.map((candidate) => candidate.id));
+    const clusters = normalizeClusters(parsed, validIds);
 
     if (clusters.length === 0) {
       this.failJob(room, job, 'No valid clusters were returned.');
@@ -317,7 +283,7 @@ export class AIFacilitatorService {
     objects: BoardObject[],
     actor: TokenPayload,
   ): Promise<void> {
-    const promptText = job.prompt?.trim() || 'Create a clear system workflow diagram based on the board notes.';
+    const promptText = job.prompt?.trim() || AI_PROMPTS.diagram.defaultRequest;
     const contextNotes = objects
       .filter((o) => o.text || o.title)
       .slice(0, 40)
@@ -327,59 +293,27 @@ export class AIFacilitatorService {
     this.setStatus(room, job, 'generating');
 
     const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction:
-        'Generate a clean flowchart diagram with 3 to 7 concise nodes and directed edges connecting them.',
-      input: `Request: ${promptText}\nBoard context: ${contextNotes || 'Empty board'}`,
+      model: getGeminiModel(),
+      system_instruction: AI_PROMPTS.diagram.system,
+      input: AI_PROMPTS.diagram.input(promptText, contextNotes),
       store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            nodes: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  key: { type: 'string' },
-                  label: { type: 'string' },
-                  shape: { type: 'string', enum: ['rect', 'ellipse'] },
-                },
-                required: ['key', 'label', 'shape'],
-              },
-            },
-            edges: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  from: { type: 'string' },
-                  to: { type: 'string' },
-                  label: { type: 'string' },
-                },
-                required: ['from', 'to'],
-              },
-            },
-          },
-          required: ['nodes', 'edges'],
-        },
-      },
+      response_format: DIAGRAM_RESPONSE_FORMAT,
     });
 
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      this.failJob(room, job, 'Gemini returned an empty diagram response.');
+    let raw: string;
+    let parsed: {
+      nodes?: Array<{ key?: unknown; label?: unknown; shape?: unknown }>;
+      edges?: Array<{ from?: unknown; to?: unknown; label?: unknown }>;
+    };
+    try {
+      raw = parseOutputText(interaction.output_text, 'diagram');
+      parsed = parseJsonOutput(raw, 'diagram');
+    } catch (err) {
+      this.failJob(room, job, err instanceof Error ? err.message : 'Invalid diagram response');
       return;
     }
 
-    const parsed = JSON.parse(raw) as {
-      nodes?: Array<{ key: string; label: string; shape: 'rect' | 'ellipse' }>;
-      edges?: Array<{ from: string; to: string; label?: string }>;
-    };
-
-    const nodes = (parsed.nodes ?? []).slice(0, 10);
+    const { nodes, edges } = normalizeDiagram(parsed);
     if (nodes.length === 0) {
       this.failJob(room, job, 'No diagram nodes were generated.');
       return;
@@ -424,7 +358,7 @@ export class AIFacilitatorService {
         createdObjectIds.push(objId);
       });
 
-      for (const edge of parsed.edges ?? []) {
+      for (const edge of edges ?? []) {
         const fromId = keyToId.get(edge.from);
         const toId = keyToId.get(edge.to);
         if (!fromId || !toId) continue;
@@ -490,20 +424,21 @@ export class AIFacilitatorService {
 
     const inputText =
       lines.length > 0
-        ? `Summarize the key themes, decisions, and next steps from this collaborative whiteboard:\n\n${lines.join('\n')}`
-        : 'The whiteboard currently has no text objects. Provide a brief one-sentence note saying the board is empty and ready for ideas.';
+        ? AI_PROMPTS.summary.inputWithBoard(lines.join('\n'))
+        : AI_PROMPTS.summary.inputEmpty;
 
     const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction:
-        'Produce a crisp, well-structured summary (3–6 short bullet points) highlighting themes and action items.',
+      model: getGeminiModel(),
+      system_instruction: AI_PROMPTS.summary.system,
       input: inputText,
       store: false,
     });
 
-    const summaryText = interaction.output_text?.trim();
-    if (!summaryText) {
-      this.failJob(room, job, 'Gemini returned an empty summary response.');
+    let summaryText: string;
+    try {
+      summaryText = parseOutputText(interaction.output_text, 'summary');
+    } catch (err) {
+      this.failJob(room, job, err instanceof Error ? err.message : 'Invalid summary response');
       return;
     }
 
