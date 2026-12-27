@@ -37,7 +37,7 @@ import {
 import { MongoPersistence } from './server/persistence.ts';
 import { MirroStore, toPublicUser, toShareLinkSummary } from './server/store.ts';
 import { YjsRoomManager } from './server/yjsManager.ts';
-import { AIFacilitatorService, isAiEnabled } from './server/aiFacilitator.ts';
+import { AIFacilitatorService, isAiEnabled } from './server/ai/aiFacilitator.ts';
 
 const PORT = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
 const WS_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024; // 8 MB

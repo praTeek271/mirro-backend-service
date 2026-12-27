@@ -8,8 +8,8 @@ import type {
   AIJobUndoRecord,
   BoardObject,
   TokenPayload,
-} from '../shared/types.ts';
-import type { BoardRoom, YjsRoomManager } from './yjsManager.ts';
+} from '../../shared/types.ts';
+import type { BoardRoom, YjsRoomManager } from '../yjsManager.ts';
 import { AI_PROMPTS } from './aiPrompts.ts';
 import { createGeminiClient, getGeminiModel, isAiEnabled } from './aiClient.ts';
 import { CLUSTER_RESPONSE_FORMAT, DIAGRAM_RESPONSE_FORMAT } from './aiSchemas.ts';
